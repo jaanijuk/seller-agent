@@ -371,3 +371,63 @@ class TestTransitionOrder:
 
         assert r.json()["deal_id"] == "DEMO-KEEP"
         assert r.json()["metadata"]["important"] is True
+
+
+# =============================================================================
+# POST /api/v1/change-requests
+# =============================================================================
+
+
+class TestCreateChangeRequest:
+    async def test_dealless_order_returns_400(self, client, mock_storage):
+        with patch("ad_seller.storage.factory.get_storage", return_value=mock_storage):
+            order = (await client.post("/api/v1/orders", json={})).json()
+            resp = await client.post(
+                "/api/v1/change-requests",
+                json={
+                    "order_id": order["order_id"],
+                    "change_type": "impressions",
+                    "reason": "probe",
+                },
+            )
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"]["error"] == "order_has_no_deal"
+
+    async def test_legacy_none_deal_id_returns_400(self, client, mock_storage):
+        """Orders persisted before normalisation store deal_id as None."""
+        mock_storage._store["order:ORD-LEGACY"] = {
+            "order_id": "ORD-LEGACY",
+            "status": "draft",
+            "deal_id": None,
+            "quote_id": None,
+            "audit_log": [],
+        }
+
+        with patch("ad_seller.storage.factory.get_storage", return_value=mock_storage):
+            resp = await client.post(
+                "/api/v1/change-requests",
+                json={
+                    "order_id": "ORD-LEGACY",
+                    "change_type": "impressions",
+                    "reason": "probe",
+                },
+            )
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"]["error"] == "order_has_no_deal"
+
+    async def test_order_with_deal_id_succeeds(self, client, mock_storage):
+        with patch("ad_seller.storage.factory.get_storage", return_value=mock_storage):
+            order = (await client.post("/api/v1/orders", json={"deal_id": "DEAL-1"})).json()
+            resp = await client.post(
+                "/api/v1/change-requests",
+                json={
+                    "order_id": order["order_id"],
+                    "change_type": "impressions",
+                    "reason": "probe",
+                },
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["deal_id"] == "DEAL-1"
